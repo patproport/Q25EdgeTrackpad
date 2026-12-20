@@ -17,12 +17,12 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        // Public release ID; the Kotlin namespace remains unchanged.
-        applicationId = "io.github.patproport.q25edgetrackpad"
+        // Separate recovery-test package; does not replace the stable app.
+        applicationId = "io.github.patproport.q25edgetrackpad.recoverytest"
         minSdk = 21
         targetSdk = 34
         versionCode = 2
-        versionName = "1.0.1-rc.1"
+        versionName = "1.0.1-rc.1-test"
     }
 
     if (releaseSigningConfigured) {
