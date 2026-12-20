@@ -42,7 +42,11 @@ object TrackpadController {
     }
 
     /** The provider runs when this request reaches the head of the queue. */
-    fun setModeValueAsync(modeProvider: () -> Mode?, onComplete: (Mode?, Boolean) -> Unit) {
+    fun setModeValueAsync(
+        modeProvider: () -> Mode?,
+        verifyReadback: Boolean = false,
+        onComplete: (Mode?, Boolean) -> Unit
+    ) {
         enqueue {
             val mode = modeProvider()
             val value = mode?.let { procValueForMode(it) }
@@ -50,7 +54,19 @@ object TrackpadController {
                 try { onComplete(null, false) } finally { finishOperation() }
             } else {
                 worker.execute {
-                    val success = writeValue(value)
+                    val written = writeValue(value)
+                    val observed = if (written && verifyReadback) readValue() else null
+                    val success = written && (observed == null || observed == value)
+                    if (verifyReadback) {
+                        val result = when {
+                            !written -> "write_failed"
+                            observed == null -> "readback_unavailable"
+                            observed != value -> "readback_mismatch"
+                            else -> "confirmed"
+                        }
+                        Log.i(EdgeScrollContract.APP_TAG,
+                            "TRACKPAD_MODE_APPLY result=$result requested=$value observed=$observed")
+                    }
                     mainHandler.post {
                         try { onComplete(mode, success) } finally { finishOperation() }
                     }

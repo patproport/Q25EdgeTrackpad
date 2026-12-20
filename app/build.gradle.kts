@@ -21,8 +21,8 @@ android {
         applicationId = "io.github.patproport.q25edgetrackpad"
         minSdk = 21
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1-rc.1"
     }
 
     if (releaseSigningConfigured) {

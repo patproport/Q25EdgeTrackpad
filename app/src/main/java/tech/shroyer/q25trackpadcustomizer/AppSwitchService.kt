@@ -3,6 +3,7 @@ package tech.shroyer.q25trackpadcustomizer
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityService.GestureResultCallback
 import android.accessibilityservice.GestureDescription
+import android.app.KeyguardManager
 import android.content.Intent
 import android.graphics.Path
 import android.os.Build
@@ -177,6 +178,33 @@ class AppSwitchService : AccessibilityService() {
             logStaleEdgeGesture(SystemClock.elapsedRealtime() - it.receivedAtMs)
         }
     }
+    // Window events may not be delivered when the service binds after the launcher.
+    // Reconcile against the actual foreground window, not the saved display mode.
+    private fun scheduleStartupModeChecks() {
+        cancelStartupModeChecks()
+        for (delay in longArrayOf(400L, 1500L, 4000L, 9000L)) {
+            edgeModeHandler.postAtTime(startupModeCheck, startupModeToken,
+                SystemClock.uptimeMillis() + delay)
+        }
+    }
+
+    private val startupModeToken = Any()
+    private val startupModeCheck = Runnable {
+        if (!edgeServiceConnected || lastAppliedMode != null || pendingAutoModeRequest != null ||
+            AppState.manualOverrideForPackage != null || AppState.textInputOverrideActive ||
+            textModeRequestPending || textRestoreRequestPending
+        ) return@Runnable
+        val keyguard = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
+        if (keyguard == null || keyguard.isKeyguardLocked) return@Runnable
+        val root = rootInActiveWindow ?: return@Runnable
+        val pkg = try { root.packageName?.toString() } finally { root.recycle() }
+        if (!pkg.isNullOrEmpty()) handleForegroundAppChanged(pkg)
+    }
+
+    private fun cancelStartupModeChecks() {
+        edgeModeHandler.removeCallbacksAndMessages(startupModeToken)
+    }
+
     private val edgeModeCheckRunnable = object : Runnable {
         override fun run() {
             syncEdgeScrollMonitor()
@@ -233,6 +261,9 @@ class AppSwitchService : AccessibilityService() {
         super.onServiceConnected()
         edgeServiceConnected = true
         imePackages = loadImePackages()
+        lastAppliedPackage = null
+        lastAppliedMode = null
+        scheduleStartupModeChecks()
         if (AppState.currentMode == null) {
             AppState.currentMode = prefs.getLastKnownMode() ?: prefs.getSystemDefaultMode()
         }
@@ -242,6 +273,7 @@ class AppSwitchService : AccessibilityService() {
 
     override fun onDestroy() {
         edgeServiceConnected = false
+        cancelStartupModeChecks()
         emitEdgeDiagnosticSummary(true)
         if (AppState.modeObserver === guardModeObserver) AppState.modeObserver = null
         bottomTouchGuard.destroy()
@@ -258,6 +290,7 @@ class AppSwitchService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         edgeServiceConnected = false
+        cancelStartupModeChecks()
         emitEdgeDiagnosticSummary(true)
         bottomTouchGuard.hideImmediately("service unbound")
         edgeDiagnostics.emitSummary(force = true)
@@ -1436,7 +1469,7 @@ class AppSwitchService : AccessibilityService() {
                 !AppState.textInputOverrideActive && !textModeRequestPending &&
                 !textRestoreRequestPending
             ) effectiveMode else null
-        }) completion@{ attemptedMode, success ->
+        }, verifyReadback = true) completion@{ attemptedMode, success ->
             if (pendingAutoModeRequest == request) pendingAutoModeRequest = null
             if (attemptedMode == null || !edgeServiceConnected) return@completion
             if (!success) {
